@@ -4,6 +4,10 @@ A lightweight Windows launcher you open by shaking the mouse pointer along the t
 
 画面の上端でマウスを左右に振ると開く、軽量なWindows用ランチャーです。アプリ、ファイル、フォルダーをタブに分けて登録し、いつもの道具にすばやくアクセスできます。
 
+## デモ / Demo
+
+![Marller's Shake'n'Launch: マウスを振って開く、アプリを起動する、タブを切り替える](media/shake-n-launch-demo.gif)
+
 ## ダウンロード / Download
 
 [Releases](../../releases) から Windows x64 用ZIPをダウンロードしてください。ZIPをすべて展開し、`Marller's Shake'n'Launch.exe` を実行します。.NETランタイムは同梱しています。
