@@ -20,3 +20,8 @@ Download the Windows x64 ZIP from [Releases](../../releases). Extract the entire
 
 このリポジトリは実行ファイルの配布用です。 / This repository distributes binaries only.
 
+## 支援 / Support
+
+気に入ったら、[Ko-fiでコーラ1杯分の応援](https://ko-fi.com/marller)も歓迎です。支援は任意です。
+
+If the launcher is useful to you, you can [buy me a Coke on Ko-fi](https://ko-fi.com/marller). Support is entirely optional.
