@@ -22,7 +22,12 @@ Download the Windows x64 ZIP from [Releases](../../releases). Extract the entire
 
 表示言語 / Languages: 日本語・English・简体中文・繁體中文
 
-このリポジトリは実行ファイルの配布用です。 / This repository distributes binaries only.
+## ソースコード / Source code
+
+v1.4.0のソースコードを安全性の確認・技術レビューのために公開しています。オープンソースライセンスではありません。詳細は [公開条件とビルド手順](SOURCE-REVIEW.md) をご覧ください。ソースから再ビルドしたアプリ本体のDLLとEXEが配布ZIP内のファイルとSHA-256で一致することを確認済みです。
+
+The v1.4.0 source is now available for inspection and security review in [src/](src/) and [tests/](tests/). See [source review terms, build instructions and SHA-256 checksums](SOURCE-REVIEW.md). This is source-available for review, not an open-source license. The rebuilt application DLL and EXE were verified byte-for-byte against the official v1.4.0 release ZIP.
+
 
 ## 支援 / Support
 

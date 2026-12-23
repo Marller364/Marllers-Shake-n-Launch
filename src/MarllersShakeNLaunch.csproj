@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <AssemblyName>MarllersShakeNLaunch</AssemblyName>
+    <RootNamespace>MarllersShakeNLaunch</RootNamespace>
+    <StartupObject>MarllersShakeNLaunch.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Mgl.ico</ApplicationIcon>
+    <Version>1.4.0</Version>
+    <DebugType>none</DebugType>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <!-- The WPF process must be PerMonitorV2 before the WinForms tray handle is created. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Mgl.ico" />
+    <InternalsVisibleTo Include="Mgl.FunctionalTests" />
+  </ItemGroup>
+</Project>

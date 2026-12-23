@@ -1,0 +1,7 @@
+.build/
+[Bb]in/
+[Oo]bj/
+publish*/
+*.user
+*.suo
+*.log
