@@ -33,10 +33,8 @@ internal sealed class ShellItems(string baseDirectory)
 
         if (Directory.Exists(path))
         {
-            string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-            var folder = new ProcessStartInfo(explorer) { UseShellExecute = false };
-            folder.ArgumentList.Add(path);
-            return folder;
+            // Ask the registered Windows shell to open the folder (including other default file managers).
+            return new ProcessStartInfo(path) { UseShellExecute = true, Verb = "open" };
         }
 
         string arguments = item.Arguments;
@@ -104,6 +102,7 @@ internal sealed class ShellItems(string baseDirectory)
 
     internal void Launch(LauncherItem item)
     {
+        if (StartMenuItems.IsTarget(item.Path)) { StartMenuItems.Launch(item); return; }
         var info = LaunchInfo(item);
         try { using var process = Process.Start(info); }
         catch (System.ComponentModel.Win32Exception ex) when (!info.UseShellExecute && ex.NativeErrorCode == 740)
@@ -177,7 +176,7 @@ internal sealed class ShellItems(string baseDirectory)
         if (!icons.TryGetValue(key, out var image))
         {
             image = TryIcon(() => item.IconPath.Length == 0 ? null : CustomIcon(Resolve(item.IconPath), item.IconIndex))
-                ?? TryIcon(() => AssociatedIcon(Resolve(item.Path)));
+                ?? TryIcon(() => StartMenuItems.IsTarget(item.Path) ? StartMenuItems.Icon(item) : AssociatedIcon(Resolve(item.Path)));
             icons[key] = image;
         }
         return image;
@@ -186,8 +185,7 @@ internal sealed class ShellItems(string baseDirectory)
     private static ImageSource? TryIcon(Func<ImageSource?> load)
     {
         try { return load(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-            or NotSupportedException or ExternalException or FileFormatException)
+        catch (Exception ex) when (Controller.IsHandled(ex) || ex is FileFormatException)
         {
             return null;
         }

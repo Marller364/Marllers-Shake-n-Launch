@@ -1,4 +1,4 @@
-# Source review — v1.4.0
+# Source review — v1.4.1
 
 Copyright (c) 2026 Marller. All rights reserved.
 
@@ -15,7 +15,7 @@ existing free binary distribution is unchanged.
 
 ## What is included
 
-- `src/`: complete v1.4.0 application source, project, manifest, theme and icon.
+- `src/`: complete v1.4.1 application source, project, manifest, theme and icon.
 - `tests/`: functional test source.
 - `global.json`: .NET SDK 9.0.321.
 - `build.ps1`: original portable packaging script; it uses an adjacent
@@ -51,20 +51,21 @@ the distributed copy is renamed for display.
 
 | File | SHA-256 |
 | --- | --- |
-| [Marllers-Shake-n-Launch-v1.4.0-win-x64.zip](../../releases/tag/v1.4.0) | `2125ca9b30995fcb04f71d7bceea18e2686fc6ace79e92aea9baf4959849315c` |
-| MarllersShakeNLaunch.dll | `a1665b7c5ad1f4e15d7262158962d5ffdb39047d3bf253b14e2067ce8845e52f` |
-| Marller's Shake'n'Launch.exe | `3f9d6b695e5cc1f64ec902febca21908b827e8920dd1cebd77ddff1453c4dad5` |
+| [Marllers-Shake-n-Launch-v1.4.1-win-x64.zip](../../releases/tag/v1.4.1) | `2f3e5f55356d3429972b6ee5f99d6c673d1763b9c48605e1f0936671f0b3ad58` |
+| MarllersShakeNLaunch.dll | `cc2268d6bcc11885c963f44828a818dd07c2a12a20facc66aa41606e9e9a7c92` |
+| Marller's Shake'n'Launch.exe | `828915543aa3452d0d7ee4123052b35e9ffa30b6783f901ee62d472206996df0` |
 
-Verification performed 2026-12-23: both rebuilt application files matched
+Verification performed 2026-12-26: both rebuilt application files matched
 the hashes of the exact published ZIP on the original Windows build environment.
-The ZIP hash also matched the digest recorded by GitHub. No assertion is
+The ZIP contents were verified against the packaged files, and the portable self-check passed. No assertion is
 made that this constitutes an independent security audit or security guarantee.
 
 ## Security review pointers
 
 - `Native.cs`: Windows APIs used for pointer/window behavior.
 - `Features.cs`: local shortcut discovery.
-- `Model.cs`: launcher settings and data handling.
+- Model.cs: launcher settings and data handling.
+- StartMenuItems.cs: installed-app catalog and bounded Windows Shell drop data validation.
 - `ShellItems.cs`: user-selected program/file launching, optional current-user
   startup registration and migration of the existing entry.
 - `app.manifest`: execution as the invoking user, without requested elevation.

@@ -42,7 +42,8 @@ internal sealed partial class SettingsWindow
             Step(V("③ ＋で固定して別のタブへドラッグ。削除した登録は同じパスから自動追加されません。","3. Pin with + and drag to another tab. Removed paths are not collected again automatically.","③ 按 + 固定后拖到其他标签。已移除路径不会自动恢复。","③ 按 + 固定後拖到其他分頁。已移除路徑不會自動恢復。"));
         }else if(id==1){
             Picture("↑","→","↔","→","▦");
-            Step(V("① 上端に触れて左右に振ります。緑の範囲と感度を調整します。","1. Touch the top and shake sideways. Adjust the green zone and sensitivity.","① 在顶部左右晃动，调整绿色范围和灵敏度。","① 在頂端左右晃動，調整綠色範圍和靈敏度。"));
+            Step(V("① 選択した画面端に触れて左右に振ります。上端・下端・両端を選べます。緑の範囲と感度を調整します。","1. Touch the selected edge and shake sideways. Choose top, bottom or both. Adjust the green zone and sensitivity.","① 触碰所选屏幕边缘后左右晃动。可选顶部、底部或两端，调整绿色范围和灵敏度。","① 碰到所選螢幕邊緣後左右晃動。可選上緣、下緣或兩端，調整綠色範圍和靈敏度。"));
+            Step(V("展開方向は自動が標準です。下端では上に開き、タブが下に来ます。","Auto is the default: at the bottom edge the panel opens upwards with tabs at the bottom.","默认自动：从底部向上展开，标签位于底部。","預設自動：從下緣向上展開，分頁位於底部。"));
             Step(V("② 振らずに開くには「領域」を有効にします。両方を併用できます。","2. Enable Area to hover instead. Both modes can be used together.","② 启用区域即可悬停打开。两种模式可同时使用。","② 啟用區域即可停留開啟。兩種模式可同時使用。"));
         }else{
             Picture("↖  ↑  ↗","→","▧  ↘","→","Enter");

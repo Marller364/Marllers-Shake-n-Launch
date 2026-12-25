@@ -45,6 +45,10 @@ internal sealed partial class LauncherPanel : Window
     private int? setupIcon;
     private int dragGeneration;
     private ContextMenu? openMenu;
+    private long clickReadyAt;
+    private Native.Point? openingPointer;
+    private bool openingClickBlocked;
+    private bool initialClickGuard;
 
     internal bool Held
     {
@@ -52,7 +56,7 @@ internal sealed partial class LauncherPanel : Window
         {
             if (incomingDragOutside && !Native.MouseDown)
                 incomingDragOutside = false;
-            return editing || dragging || incomingDrag || incomingDragOutside || openMenu?.IsOpen == true;
+            return Environment.TickCount64 < clickReadyAt || editing || dragging || incomingDrag || incomingDragOutside || openMenu?.IsOpen == true;
         }
     }
     internal bool BusyWithItems => dragging || incomingDrag || dragCandidate!=null || openMenu?.IsOpen==true || IsMouseCaptured;
@@ -144,7 +148,25 @@ internal sealed partial class LauncherPanel : Window
             Refresh(resetScroll: true);
             e.Handled = true;
         };
-        PreviewMouseLeftButtonUp += (_, _) => dragCandidate = null;
+        PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (!initialClickGuard) return;
+            Native.Point? point = Native.GetCursorPos(out var p) ? p : null;
+            if (!Native.AcceptInitialClick(Environment.TickCount64, clickReadyAt, openingPointer, point))
+            {
+                openingClickBlocked = true;
+                e.Handled = true;
+                return;
+            }
+            initialClickGuard = false;
+        };
+        PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            dragCandidate = null;
+            if (!openingClickBlocked) return;
+            e.Handled = true;
+            openingClickBlocked = false;
+        };
         DragEnter += OnDragOver;
         DragOver += OnDragOver;
         DragLeave += (_, _) =>
@@ -184,7 +206,8 @@ internal sealed partial class LauncherPanel : Window
         double tabHeight = app.State.TabSize switch { 0 => 28, 2 => 48, 3 => Math.Max(56, icon), _ => 38 };
         double buttonHeight = app.State.ButtonSize switch { 0 => 28, 2 => 48, 3 => Math.Max(56, icon), _ => 38 };
         double tabScale = tabHeight / 38.0;
-        var width = Math.Min(app.State.PanelWidth / Math.Max(.1, monitor.Scale), monitor.Bounds.Width / Math.Max(.1, monitor.Scale));
+        var work = Native.PanelArea(monitor);
+        var width = Math.Min(app.State.PanelWidth / Math.Max(.1, monitor.Scale), work.Width / Math.Max(.1, monitor.Scale));
         if (width < 90)
             width = 620;
         double cell = Math.Max(88, icon + 24) + gap;
@@ -274,14 +297,8 @@ internal sealed partial class LauncherPanel : Window
         double height = 80 + Math.Max(0, header.Height - 40) + Math.Max((maxItems + columns - 1) / columns, 1) *
             (icon + 45 + gap) + (editing ? 25 : 0);
         Width = width;
-        Height = Math.Min(height, monitor.Bounds.Height / scale);
-        bounds = Native.PanelRect(monitor, scale, Width, Height);
-        if(trigger is Native.Point p){
-            var m=monitor.Bounds;
-            int x=Math.Clamp(p.X-bounds.Width/2,m.Left,m.Right-bounds.Width);
-            int y=Math.Clamp(upward?p.Y-bounds.Height+1:p.Y,m.Top,m.Bottom-bounds.Height);
-            bounds=new(x,y,x+bounds.Width,y+bounds.Height);
-        }
+        Height = Math.Min(height, work.Height / scale);
+        bounds = Native.PlacePanel(work, scale, Width, Height, trigger, upward, anchorBottom);
         nint handle = new WindowInteropHelper(this).Handle;
         if (handle != 0)
             Native.PutWindow(handle, bounds);
@@ -346,7 +363,7 @@ internal sealed partial class LauncherPanel : Window
 
     private Button MakeTile(ItemCategory category, LauncherItem item, int icon, int gap)
     {
-        var title = ShellItems.IsSupported(app.Shell.Resolve(item.Path)) ? item.Name : "⚠ " + item.Name;
+        var title = StartMenuItems.IsTarget(item.Path) || ShellItems.IsSupported(app.Shell.Resolve(item.Path)) ? item.Name : "⚠ " + item.Name;
         var stack = CreateTileFace(title, icon, app.Shell.Icon(item), "\uE7F4");
 
         var tile = Ui.Button(stack, () =>
@@ -392,7 +409,7 @@ internal sealed partial class LauncherPanel : Window
         run.Click += (_, _) => app.Launch(item);
         var edit = new MenuItem { Header = I18n.T("編集") };
         edit.Click += (_, _) => app.OpenItemEditor(category.Id, item.Id);
-        var remove = new MenuItem { Header = I18n.T("削除…") };
+        var remove = new MenuItem { Header = I18n.V("\u524a\u9664","Remove","\u79fb\u9664","\u79fb\u9664") };
         remove.Click += (_, _) => app.DeleteItem(category.Id, item.Id, this);
         menu.Items.Add(run);
         menu.Items.Add(edit);
@@ -416,8 +433,11 @@ internal sealed partial class LauncherPanel : Window
         file.Click += (_, _) => app.SelectFiles(ActiveCategory, this);
         var folder = new MenuItem { Header = I18n.T("フォルダーを選択…") };
         folder.Click += (_, _) => app.SelectFolder(ActiveCategory, this);
+        var start = new MenuItem { Header = StartMenuItems.MenuLabel };
+        start.Click += (_, _) => app.SelectStartApps(ActiveCategory, this);
         menu.Items.Add(file);
         menu.Items.Add(folder);
+        menu.Items.Add(start);
         menu.Closed += (_, _) => { if (openMenu == menu) openMenu = null; };
         openMenu = menu;
         menu.IsOpen = true;
@@ -453,7 +473,7 @@ internal sealed partial class LauncherPanel : Window
         dragGeneration++;
         incomingDragOutside = false;
         e.Effects = e.Data.GetDataPresent(MoveFormat) ? DragDropEffects.Move :
-            e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Data.GetDataPresent(DataFormats.FileDrop, false) || StartMenuItems.HasDrop(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
         incomingDrag = e.Effects != DragDropEffects.None;
         if (incomingDrag)
             app.ResetLeave();
@@ -474,13 +494,24 @@ internal sealed partial class LauncherPanel : Window
             }else app.Change(s => SettingsStore.MoveItem(s, id, category, before));
             e.Effects = DragDropEffects.Move;
         }
-        else if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        else if (e.Data.GetDataPresent(DataFormats.FileDrop, false) &&
+            e.Data.GetData(DataFormats.FileDrop, false) is string[] files && files.Any(ShellItems.IsSupported))
         {
             app.Import(files, category, this);
             e.Effects = DragDropEffects.Copy;
         }
+        else if (StartMenuItems.HasDrop(e.Data))
+        {
+            bool imported = app.ImportStartApps(e.Data, category, this);
+            e.Effects = imported ? DragDropEffects.Copy : DragDropEffects.None;
+            if (!imported) Dispatcher.BeginInvoke(() => app.ReportUnsupportedStartDrop(this));
+        }
         else
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
             return;
+        }
         e.Handled = true;
     }
 
@@ -501,12 +532,31 @@ internal sealed partial class LauncherPanel : Window
         OpenPanel(screen);
     }
 
-    internal void OpenPanel(Native.Monitor screen, Native.Point? pointer=null)
+    internal void OpenPanel(Native.Monitor screen, Native.Point? pointer=null, bool? shakeBottom=null)
     {
         trigger=pointer;
-        upward=pointer is Native.Point p && p.Y>screen.Bounds.Top+screen.Bounds.Height/2;
+        bool naturalUp = shakeBottom ?? (pointer is Native.Point p && p.Y > screen.Bounds.Top + screen.Bounds.Height / 2);
+        upward = EdgePlacement.Upward(app.State.Expansion, naturalUp);
+        // Shake stays beside the detection edge even when its visual direction is overridden.
+        // Tray/manual opens at the chosen edge; hover remains near its trigger point.
+        anchorBottom = shakeBottom ?? (pointer is null ? upward : null);
+        DockPanel.SetDock(header, upward ? Dock.Bottom : Dock.Top);
+        DockPanel.SetDock(footer, upward ? Dock.Top : Dock.Bottom);
+        header.Margin = upward ? new Thickness(0,10,0,0) : new Thickness(0,0,0,10);
+        footer.Margin = upward ? new Thickness(0,0,0,8) : new Thickness(0,8,0,0);
+        tiles.VerticalAlignment = upward ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        surface.CornerRadius = upward ? new CornerRadius(17,17,0,0) : new CornerRadius(0,0,17,17);
+        surface.BorderThickness = upward ? new Thickness(1,1,1,0) : new Thickness(1,0,1,1);
         bool wasVisible = IsVisible && !closing;
+        if (!wasVisible)
+        {
+            clickReadyAt = Environment.TickCount64 + Math.Max(200, app.State.OpenTime);
+            openingPointer = Native.GetCursorPos(out var cursor) ? cursor : null;
+            initialClickGuard = setupIcon is null;
+            openingClickBlocked = false;
+        }
         monitor = screen;
+        IsHitTestVisible = setupIcon is null;
         appliedPlacement = true;
         Refresh(resetScroll: !IsVisible);
         closing = false;
@@ -517,7 +567,7 @@ internal sealed partial class LauncherPanel : Window
             slide.BeginAnimation(TranslateTransform.YProperty, null);
             slide.Y = upward?Height:-Height;
             Show();
-            Native.PutWindow(handle, bounds);
+            Native.PutPanelOnTop(handle, bounds);
         }
         if (!wasVisible)
             Animate(0, app.State.OpenTime, null);
@@ -528,6 +578,10 @@ internal sealed partial class LauncherPanel : Window
         if (!IsVisible || closing)
             return;
         closing = true;
+        IsHitTestVisible = false;
+        initialClickGuard = false;
+        openingClickBlocked = false;
+        clickReadyAt = 0;
         if(editing)Native.Interactive(this,false);
         editing = incomingDrag = incomingDragOutside = false;
         if (openMenu is not null)

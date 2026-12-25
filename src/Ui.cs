@@ -97,7 +97,7 @@ internal static class Ui
         if (owner is { IsVisible: true, ShowActivated: true })
             MessageBox.Show(owner, message, "Marller's Shake'n'Launch", MessageBoxButton.OK, MessageBoxImage.Warning);
         else
-            MessageBox.Show(message, "Marller's Shake'n'Launch", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Native.FrontMessageBox(owner, message, 0x00000030);
     }
 
     internal static WindowDialog Dialog(string title, bool light, double width = 520) => new(title, light, width);

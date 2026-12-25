@@ -10,7 +10,7 @@
     <StartupObject>MarllersShakeNLaunch.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Mgl.ico</ApplicationIcon>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <DebugType>none</DebugType>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <!-- The WPF process must be PerMonitorV2 before the WinForms tray handle is created. -->

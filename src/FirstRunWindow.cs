@@ -172,6 +172,7 @@ internal sealed class FirstRunWindow : Window
             "Move the pointer to the middle of the screen’s top edge, then shake it left and right along that edge.",
             "将鼠标指针移到屏幕上边缘的中间，再沿边缘左右晃动即可打开启动器。",
             "將滑鼠游標移到螢幕上緣中央，再沿著上緣左右晃動即可開啟啟動器。")));
+        body.Children.Add(Text(L("オプションで下端や両端に変更できます。", "In Options you can switch to the bottom edge or both edges.", "可在设置中改为底部或两端。", "可在選項中改為下緣或兩端。")));
         body.Children.Add(Text(L("2. ＋で固定してからファイルをドロップ",
             "2. Press + to keep it open, then drop a file",
             "2. 点击 + 固定面板，再拖入文件",

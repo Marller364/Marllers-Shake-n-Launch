@@ -11,6 +11,7 @@ internal sealed partial class LauncherPanel
 {
     private Native.Point? trigger;
     private bool upward;
+    private bool? anchorBottom;
     private Guid selectionTab;
     private Guid? anchor;
     private readonly HashSet<Guid> selected=[];
@@ -85,11 +86,9 @@ internal sealed partial class LauncherPanel
             if(e.Key==Key.Delete && selected.Count>0){
                 e.Handled=true;
                 var ids=selected.ToHashSet();
-                app.DuringDialog(()=>{
-                    if(MessageBox.Show(this,I18n.V("選択した登録を解除しますか？元ファイルは残ります。","Remove selected entries? Original files stay intact.","移除所选项目？保留原文件。","移除所選項目？保留原始檔案。"),
-                        $"Shake’n’Launch · {ids.Count}",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)
-                        app.Change(s=>s.Categories.ForEach(c=>c.Items.RemoveAll(i=>ids.Contains(i.Id))));
-                });
+                if(app.DeleteItems(Current.Id,ids,this)){
+                    selected.Clear();anchor=null;PaintSelection();
+                }
             }
         };
     }

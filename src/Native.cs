@@ -70,6 +70,79 @@ internal static class Native
     private static extern int DwmGetWindowAttribute(nint hwnd, uint attribute, out Rect value, int size);
     [DllImport("user32.dll")]
     internal static extern bool DestroyIcon(nint icon);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AppBarData
+    {
+        internal uint Size;
+        internal nint Window;
+        internal uint Callback;
+        internal uint Edge;
+        internal Rect Bounds;
+        internal nint Parameter;
+    }
+    [DllImport("shell32.dll")]
+    private static extern nuint SHAppBarMessage(uint message, ref AppBarData data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="MessageBoxW")]
+    private static extern int MessageBox(nint owner, string text, string caption, uint type);
+
+    internal static int FrontMessageBox(Window? owner, string text, uint flags)
+    {
+        var hwnd = owner is { IsVisible: true } ? new WindowInteropHelper(owner).Handle : 0;
+        // MB_TOPMOST | MB_SETFOREGROUND. No desktop-wide/system modal flag.
+        return MessageBox(hwnd, text, "Marller's Shake'n'Launch", flags | 0x00040000 | 0x00010000);
+    }
+
+    internal static Rect ReserveAutoHideEdge(Rect work, Rect monitor, uint edge, int extent)
+    {
+        if (extent <= 0) return work;
+        // Keep a valid usable area even if Windows reports unusual appbar dimensions.
+        int limit = edge == 0 || edge == 2 ? monitor.Width / 3 : monitor.Height / 3;
+        extent = Math.Min(extent, limit);
+        var next = edge switch
+        {
+            0 => work with { Left = Math.Max(work.Left, monitor.Left + extent) },
+            1 => work with { Top = Math.Max(work.Top, monitor.Top + extent) },
+            2 => work with { Right = Math.Min(work.Right, monitor.Right - extent) },
+            3 => work with { Bottom = Math.Min(work.Bottom, monitor.Bottom - extent) },
+            _ => work
+        };
+        return next.Width > 0 && next.Height > 0 ? next : work;
+    }
+
+    internal static Rect PanelArea(Monitor monitor)
+    {
+        var work = monitor.Work.Width > 0 && monitor.Work.Height > 0 ? monitor.Work : monitor.Bounds;
+        if (monitor.Handle == 0) return work;
+        // Auto-hidden appbars are not included in rcWork. Reserve their full edge
+        // thickness rather than competing with the taskbar's topmost Z order.
+        for (uint edge = 0; edge < 4; edge++)
+        {
+            var data = new AppBarData { Size = (uint)Marshal.SizeOf<AppBarData>(), Edge = edge, Bounds = monitor.Bounds };
+            var hwnd = (nint)SHAppBarMessage(0x0000000B, ref data); // ABM_GETAUTOHIDEBAREX
+            if (hwnd == 0) continue;
+            int extent = (int)Math.Ceiling(48 * monitor.Scale);
+            if (GetWindowRect(hwnd, out var bar))
+                extent = Math.Max(extent, edge == 0 || edge == 2 ? bar.Width : bar.Height);
+            work = ReserveAutoHideEdge(work, monitor.Bounds, edge, extent);
+        }
+        return work;
+    }
+
+    internal static Rect PlacePanel(Rect work, double scale, double width, double height, Point? trigger, bool upward, bool? anchorBottom = null)
+    {
+        int w = Math.Clamp((int)Math.Round(width * scale), 1, Math.Max(1, work.Width));
+        int h = Math.Clamp((int)Math.Round(height * scale), 1, Math.Max(1, work.Height));
+        int x = Math.Clamp(trigger is Point p ? p.X - w / 2 : work.Left + (work.Width - w) / 2,
+            work.Left, work.Right - w);
+        int y = Math.Clamp(anchorBottom is bool atBottom ? (atBottom ? work.Bottom - h : work.Top) :
+            trigger is Point t ? (upward ? t.Y - h + 1 : t.Y) : work.Top,
+            work.Top, work.Bottom - h);
+        return new Rect(x, y, x+w, y+h);
+    }
+
+    internal static bool AcceptInitialClick(long now, long readyAt, Point? origin, Point? current)
+        => now >= readyAt && (now >= readyAt + 300 || origin is not Point o || current is not Point p ||
+            Math.Abs((long)p.X-o.X) >= 5 || Math.Abs((long)p.Y-o.Y) >= 5);
 
     internal static bool MouseDown =>
         GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 || GetAsyncKeyState(4) < 0 ||
@@ -168,4 +241,7 @@ internal static class Native
 
     internal static void PutWindow(nint hwnd, Rect rect) =>
         SetWindowPos(hwnd, 0, rect.Left, rect.Top, rect.Width, rect.Height, 0x0010 | 0x0004);
+
+    internal static void PutPanelOnTop(nint hwnd, Rect rect) =>
+        SetWindowPos(hwnd, (nint)(-1), rect.Left, rect.Top, rect.Width, rect.Height, 0x0010);
 }

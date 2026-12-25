@@ -51,6 +51,34 @@ internal static class Program
                 }
                 I18n.Set("ja");
             });
+            Test("Immediate single and multi entry removal persists without touching original files", () =>
+            {
+                var profile=Directory.CreateDirectory(Path.Combine(root,"remove-profile")).FullName;
+                var original=Path.Combine(profile,"keep.txt");File.WriteAllText(original,"original");
+                var folder=Directory.CreateDirectory(Path.Combine(profile,"keep-folder")).FullName;
+                var marker=Path.Combine(folder,"marker.txt");File.WriteAllText(marker,"folder original");
+                using var c=new Controller(app,profile,_=>[]);
+                var category=c.State.Categories[0].Id;
+                var a=new LauncherItem{Name="First",Path=original};
+                var b=new LauncherItem{Name="Second",Path=folder};
+                var d=new LauncherItem{Name="Third",Path=original};
+                var other=new ItemCategory{Name="Other"};
+                var e=new LauncherItem{Name="Unrelated",Path=original};
+                other.Items.Add(e);
+                Assert(c.Change(s=>{s.Categories[0].Items.AddRange([a,b,d]);s.Categories.Add(other);}));
+                var owner=new Window();
+                Assert(c.DeleteItem(category,a.Id,owner));
+                Assert(!c.Modal && c.State.Categories[0].Items.Count==2);
+                Assert(c.DeleteItems(category,[b.Id,d.Id,e.Id],owner));
+                Assert(!c.Modal && c.State.Categories[0].Items.Count==0);
+                Assert(c.State.Categories[1].Items.Single().Id==e.Id);
+                Assert(!c.DeleteItem(category,a.Id,owner));
+                Assert(!c.DeleteItems(category,[],owner));
+                var saved=SettingsStore.Read(Path.Combine(profile,"ShakeNLaunch.settings.json"));
+                Assert(saved.Categories[0].Items.Count==0 && saved.Categories[1].Items.Single().Id==e.Id);
+                Assert(File.ReadAllText(original)=="original" && File.ReadAllText(marker)=="folder original");
+                owner.Close();
+            });
             Test("Area presets and manual clamp, 1px, display sizes, delay",()=>{
                 var z=new Zone{Width=200,Height=10,Preset=8};
                 Assert(z.Fit(1920,1080)==new Native.Rect(1720,1070,1920,1080));
@@ -366,6 +394,124 @@ internal static class Program
                 Assert(!gesture.Sample(12, 8, 1, true, 100, custom));
                 Assert(gesture.Sample(0, 8, 1, true, 200, custom));
             });
+            Test("edge mode uses physical top/bottom and remains backward-compatible", () =>
+            {
+                var monitor = new Native.Rect(-1920,-1080,0,0);
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(-960,-1080), ShakeEdges.Top) == (0,false));
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(-960,-1), ShakeEdges.Top) == (1079,false));
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(-960,-1), ShakeEdges.Bottom) == (0,true));
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(-960,-4), ShakeEdges.Both) == (3,true));
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(-960,-1078), ShakeEdges.Both) == (2,false));
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(0,-1), ShakeEdges.Both).Depth == -1);
+                Assert(EdgePlacement.Sample(monitor, new Native.Point(-960,0), ShakeEdges.Both).Depth == -1);
+                var s = new Settings();
+                Assert(s.ShakeEdge == ShakeEdges.Top && s.Expansion == PanelExpansion.Auto);
+                var stored = Path.Combine(root,"edge-legacy.json");
+                SettingsStore.WriteTo(stored,s);
+                var doc = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(stored))!.AsObject();
+                doc.Remove("ShakeEdge"); doc.Remove("Expansion"); File.WriteAllText(stored,doc.ToJsonString());
+                s = SettingsStore.Read(stored);
+                Assert(s.ShakeEdge == ShakeEdges.Top && s.Expansion == PanelExpansion.Auto);
+                foreach (var edge in Enum.GetValues<ShakeEdges>())
+                    foreach (var expansion in Enum.GetValues<PanelExpansion>())
+                    {
+                        s.ShakeEdge=edge; s.Expansion=expansion; SettingsStore.WriteTo(stored,s);
+                        var saved=SettingsStore.Read(stored);
+                        Assert(saved.ShakeEdge==edge && saved.Expansion==expansion);
+                    }
+                s.ShakeEdge=(ShakeEdges)99; s.Expansion=(PanelExpansion)(-5); s.Validate();
+                Assert(s.ShakeEdge==ShakeEdges.Top && s.Expansion==PanelExpansion.Auto);
+            });
+            Test("shake detection independently handles both edges without hover and cancels cross-edge motion", () =>
+            {
+                var bounds=new Native.Rect(-800,0,800,1000);
+                foreach(var mode in Enum.GetValues<ShakeEdges>())
+                foreach(bool bottom in new[]{false,true})
+                {
+                    var state=new Settings{ShakeEdge=mode,EdgeDepth=5,Travel=30,Reversals=2,GestureTime=800};
+                    var g=new Gesture();
+                    bool Feed(int x,int depth,long time,bool allowed=true)
+                    {
+                        var sample=EdgePlacement.Sample(bounds,new Native.Point(x,bottom?999-depth:depth),state.ShakeEdge);
+                        return g.Sample(x,sample.Depth,1,allowed,time,state,sample.Bottom);
+                    }
+                    Assert(!Feed(100,0,0)); Assert(!Feed(130,1,100)); Assert(!Feed(100,1,200));
+                    Assert(Feed(130,1,300)==(mode==ShakeEdges.Both || bottom==(mode==ShakeEdges.Bottom)));
+                    g.Reset(); Assert(!Feed(100,0,400,false)); Assert(!Feed(130,1,500)); Assert(!Feed(100,1,600)); Assert(!Feed(130,1,700));
+                }
+                var cross=new Gesture();
+                Assert(!cross.Sample(100,0,1,true,0,defaults,false));
+                Assert(!cross.Sample(130,1,1,true,100,defaults,false));
+                Assert(!cross.Sample(100,0,1,true,200,defaults,true));
+                Assert(!cross.Sample(130,0,1,true,300,defaults,true));
+                Assert(!cross.Sample(100,1,1,true,400,defaults,true));
+                Assert(cross.Sample(130,1,1,true,500,defaults,true));
+                cross.Reset();
+                Assert(!cross.Sample(100,0,1,true,600,defaults,true));
+                Assert(!cross.Sample(130,1,1,true,700,defaults,true));
+                Assert(!cross.Sample(100,1,1,true,800,defaults,false));
+                Assert(!cross.Sample(130,1,1,true,900,defaults,false));
+                Assert(!cross.Tracking);
+            });
+            Test("auto/forced expansion and fixed shake anchors avoid taskbar overlap", () =>
+            {
+                var work=new Native.Rect(-1920,45,0,1032);
+                foreach(bool bottom in new[]{false,true})
+                foreach(var dir in Enum.GetValues<PanelExpansion>())
+                {
+                    bool up=EdgePlacement.Upward(dir,bottom);
+                    Assert(up==(dir==PanelExpansion.Up || (dir==PanelExpansion.Auto && bottom)));
+                    var p=Native.PlacePanel(work,1.5,620,160,null,up,bottom);
+                    Assert(p.Left==-1425 && p.Right==-495);
+                    Assert(bottom ? p.Bottom==work.Bottom : p.Top==work.Top);
+                    Assert(p.Top>=work.Top && p.Bottom<=work.Bottom);
+                }
+            });
+            Test("bottom shake opens a mirrored WPF panel, settings persist and top opening remains unchanged", () =>
+            {
+                string profile=Directory.CreateDirectory(Path.Combine(root,"edge-profile")).FullName;
+                using var controller=new Controller(app,profile);
+                Assert(controller.Change(s=>{s.ShakeEdge=ShakeEdges.Both;s.Expansion=PanelExpansion.Auto;s.OpenTime=200;s.CloseTime=0;}));
+                var screen=Native.At(default,primary:true);
+                if(screen.Handle==0)throw new SkipException("No physical monitor.");
+                var panel=new LauncherPanel(controller);
+                try
+                {
+                    var work=Native.PanelArea(screen);
+                    panel.OpenPanel(screen,shakeBottom:true);
+                    var border=Find<Border>((DependencyObject)panel.Content).First();
+                    var slide=(TranslateTransform)border.RenderTransform;
+                    Assert(panel.Bounds.Bottom==work.Bottom && slide.Y>0);
+                    Assert(border.CornerRadius.TopLeft==17 && border.CornerRadius.BottomLeft==0);
+                    var header=Find<Canvas>(border).First();
+                    Assert(DockPanel.GetDock(header)==Dock.Bottom);
+                    Pump(250); Assert(Math.Abs(slide.Y)<.1);
+                    panel.ClosePanel(); Pump(30); Assert(!panel.IsVisible);
+                    panel.OpenPanel(screen,shakeBottom:false);
+                    Assert(panel.Bounds.Top==work.Top && slide.Y<0);
+                    Assert(DockPanel.GetDock(header)==Dock.Top);
+                    Assert(border.CornerRadius.TopLeft==0 && border.CornerRadius.BottomLeft==17);
+                    panel.ClosePanel(); Pump(30);
+                    var dialog=new SettingsWindow(controller);
+                    dialog.Show();
+                    try
+                    {
+                        var tabs=Find<TabControl>((DependencyObject)dialog.Content).Single();
+                        tabs.SelectedIndex=1; Pump(40); dialog.UpdateLayout();
+                        var edge=Find<ComboBox>((DependencyObject)dialog.Content).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==I18n.V("シェイク検知位置","Shake detection edge","摇动检测位置","搖動偵測位置"));
+                        var direction=Find<ComboBox>((DependencyObject)dialog.Content).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==I18n.V("展開方向","Expansion direction","展开方向","展開方向"));
+                        Assert(edge.SelectedIndex==2 && direction.SelectedIndex==0);
+                        edge.SelectedIndex=1; direction.SelectedIndex=2;
+                        Find<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,I18n.T("ジェスチャー設定を保存"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var saved=SettingsStore.Read(Path.Combine(profile,"ShakeNLaunch.settings.json"));
+                        Assert(saved.ShakeEdge==ShakeEdges.Bottom && saved.Expansion==PanelExpansion.Down);
+                        Find<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,I18n.T("ジェスチャー設定を初期値に戻す"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Assert(controller.State.ShakeEdge==ShakeEdges.Top && controller.State.Expansion==PanelExpansion.Auto);
+                    }
+                    finally{dialog.Close();}
+                }
+                finally{panel.Close();}
+            });
             Test("leave delay, re-entry, and settings/drag hold", () =>
             {
                 var leave = new LeaveTimer();
@@ -525,6 +671,148 @@ internal static class Program
                 Assert(Native.CoversMonitor(monitor.Bounds, monitor.Bounds));
                 Assert(!Native.CoversMonitor(monitor.Work, monitor.Bounds));
             });
+            Test("Auto-hidden taskbar reserve, work-area geometry and initial click guard", () =>
+            {
+                var screen = new Native.Rect(-1920, 0, 0, 1080);
+                var fixedWork = screen with { Bottom = 1032 };
+                var top = Native.ReserveAutoHideEdge(fixedWork, screen, 1, 50);
+                Assert(top == new Native.Rect(-1920, 50, 0, 1032));
+                var left = Native.ReserveAutoHideEdge(top, screen, 0, 48);
+                var right = Native.ReserveAutoHideEdge(left, screen, 2, 50);
+                Assert(right == new Native.Rect(-1872, 50, -50, 1032));
+                var bottom = Native.ReserveAutoHideEdge(screen, screen, 3, 60);
+                Assert(bottom.Bottom == 1020);
+                var p = Native.PlacePanel(top, 1.5, 620, 160, new Native.Point(-960,0), false);
+                Assert(p.Top == 50 && p.Width == 930 && p.Height == 240);
+                p = Native.PlacePanel(bottom, 1.5, 620, 160, new Native.Point(-960,1079), true);
+                Assert(p.Bottom == 1020 && p.Top == 780);
+                p = Native.PlacePanel(right, 2, 3000, 3000, new Native.Point(-1920,0), false);
+                Assert(p == right);
+                var origin = new Native.Point(-960,35);
+                Assert(!Native.AcceptInitialClick(199,200,origin,new Native.Point(-900,100)));
+                Assert(!Native.AcceptInitialClick(200,200,origin,new Native.Point(-956,32)));
+                Assert(Native.AcceptInitialClick(200,200,origin,new Native.Point(-955,35)));
+                Assert(Native.AcceptInitialClick(200,200,null,origin));
+                Assert(Native.AcceptInitialClick(500,200,origin,origin));
+            });
+            Test("Hung external launch closes panel immediately and restores launch control after timeout", () =>
+            {
+                string profile = Directory.CreateDirectory(Path.Combine(root,"hung-launch-profile")).FullName;
+                using var gate = new ManualResetEventSlim(false);
+                int starts = 0;
+                using var c = new Controller(app,profile,launchItem:_=>{
+                    Interlocked.Increment(ref starts); gate.Wait(TimeSpan.FromSeconds(5));
+                },launchTimeout:TimeSpan.FromMilliseconds(150));
+                Assert(c.Change(s=>{s.OpenTime=0;s.CloseTime=0;}));
+                var p = (LauncherPanel)typeof(Controller).GetField("panel",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(c)!;
+                var screen = Native.At(default,primary:true);
+                if(screen.Handle==0) throw new SkipException("No physical monitor.");
+                try
+                {
+                    p.OpenPanel(screen);
+                    Assert(p.IsVisible);
+                    c.Launch(new LauncherItem{Name="Synthetic hung folder"});
+                    Assert(!p.IsVisible,"Panel remains open while shell call is pending.");
+                    Pump(400);
+                    Assert(Volatile.Read(ref starts)==1);
+                    p.OpenPanel(screen);
+                    c.Launch(new LauncherItem{Name="Synthetic next item"});
+                    Assert(!p.IsVisible);
+                    Pump(200);
+                    Assert(Volatile.Read(ref starts)==2,"Launch control was not restored.");
+                }
+                finally { gate.Set(); Pump(150); p.Close(); }
+            });
+            Test("Start menu fallback picker and trusted CIDA drop register and persist a real app identity", () =>
+            {
+                var catalog = StartMenuItems.List();
+                var entry = catalog.FirstOrDefault(e => e.Id=="MSEdge" || e.Id.StartsWith("Microsoft.WindowsCalculator_",StringComparison.Ordinal));
+                if (entry is null) throw new SkipException("Known Windows test app unavailable.");
+                string profile = Directory.CreateDirectory(Path.Combine(root,"start-app-profile")).FullName;
+                using var c = new Controller(app,profile);
+                var owner = new Window { Width=200, Height=100, ShowActivated=false, ShowInTaskbar=false, Topmost=true };
+                owner.Show();
+                try
+                {
+                    var method = typeof(StartMenuItems).GetMethod("PidlBytes",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic)!;
+                    byte[]? pidl = (byte[]?)method.Invoke(null,[entry]);
+                    Assert(pidl is {Length:>2});
+                    var cida = new byte[14+pidl!.Length];
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(cida,1);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(cida.AsSpan(4),12);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(cida.AsSpan(8),14);
+                    pidl.CopyTo(cida,14);
+                    var data = new DataObject();
+                    data.SetData(StartMenuItems.DropFormat,new MemoryStream(cida),false);
+                    Assert(StartMenuItems.HasDrop(data));
+                    var cat = c.State.Categories[0].Id;
+                    Assert(c.ImportStartApps(data,cat,owner));
+                    var item = c.State.Categories[0].Items.Single();
+                    Assert(item.Path==StartMenuItems.Prefix+entry.Id && c.Shell.Icon(item) is ImageSource);
+                    var saved=SettingsStore.Read(Path.Combine(profile,"ShakeNLaunch.settings.json"));
+                    Assert(saved.Categories[0].Items.Single().Path == item.Path);
+                    var invalid=(byte[])cida.Clone(); invalid[4]=4;
+                    var invalidData=new DataObject();
+                    invalidData.SetData(StartMenuItems.DropFormat,new MemoryStream(invalid),false);
+                    Assert(!c.ImportStartApps(invalidData,cat,owner) && c.State.Categories[0].Items.Count==1);
+                    try { c.Shell.Launch(new LauncherItem{Path="startapp:Unknown::NotInstalled#test",Name="Invalid"}); throw new Exception("Unknown app launched."); }
+                    catch(FileNotFoundException) {}
+                    bool picked=false;
+                    var timer = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(100) };
+                    int attempts=0;
+                    timer.Tick+=(_,_)=>{
+                        var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title==StartMenuItems.MenuLabel);
+                        if(dialog is null)return;
+                        var list=Find<ListBox>((DependencyObject)dialog.Content).FirstOrDefault();
+                        var button=Find<Button>((DependencyObject)dialog.Content).FirstOrDefault(b=>b.Content as string==I18n.V("追加","Add","添加","新增"));
+                        if(list is not null && button is not null && list.Items.Count>0)
+                        {
+                            list.SelectedIndex=0; picked=true; button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); timer.Stop();
+                        }
+                        else if (++attempts>10) { timer.Stop(); dialog.Close(); }
+                    };
+                    timer.Start();
+                    try { c.SelectStartApps(cat,owner); }
+                    finally { timer.Stop(); }
+                    Assert(picked && c.State.Categories[0].Items.Count==2);
+                }
+                finally { owner.Close(); }
+            });
+            Test("Remove confirmation is owned by the inactive topmost panel and can be cancelled", () =>
+            {
+                var profile = Directory.CreateDirectory(Path.Combine(root,"confirm-profile")).FullName;
+                using var c = new Controller(app,profile);
+                var panel = new LauncherPanel(c);
+                var monitor = Native.At(default, primary:true);
+                if (monitor.Handle==0) throw new SkipException("No physical monitor.");
+                panel.OpenPanel(monitor);
+                try
+                {
+                    var owner = new WindowInteropHelper(panel).Handle;
+                    var threadId = CurrentThreadId();
+                    var inspection=System.Threading.Tasks.Task.Run(()=>{
+                        nint found=0;
+                        for(int i=0;i<100 && found==0;i++)
+                        {
+                            EnumThreadWindows(threadId,(h,_)=>{
+                                var name=new System.Text.StringBuilder(80);
+                                GetClassName(h,name,name.Capacity);
+                                if(name.ToString()=="#32770"){found=h;return false;}
+                                return true;
+                            },0);
+                            if(found==0) Thread.Sleep(40);
+                        }
+                        if(found==0) return false;
+                        bool owned=GetWindow(found,4)==owner;
+                        bool topmost=(GetWindowLong(found,-20)&8)!=0;
+                        PostMessage(found,0x111,7,0); // IDCANCEL/IDNO must not remove the entry; this is the negative choice.
+                        return owned && topmost;
+                    });
+                    Assert(!Controller.Confirm(panel,"Synthetic test confirmation"));
+                    Assert(inspection.GetAwaiter().GetResult(),"Confirmation did not remain owned and topmost.");
+                }
+                finally { panel.Close(); }
+            });
             Test("EXE, .lnk and folder registration; actual EXE/.lnk launch, arguments and working directory", () =>
                 Registration(app, root));
             Test("WPF panel animations, native placement, no activation, grid, theme and settings window", () =>
@@ -588,8 +876,7 @@ internal static class Program
             Console.WriteLine("  Launching the LNK with overrides");
             Run(shell.LaunchInfo(shortcut), markerC, portable);
             var launchFolder = shell.LaunchInfo(items[2]);
-            Assert(Path.GetFileName(launchFolder.FileName).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
-                && !launchFolder.UseShellExecute && launchFolder.ArgumentList.Single() == portable);
+            Assert(launchFolder.FileName == portable && launchFolder.UseShellExecute && launchFolder.Verb == "open");
             Assert(shell.Icon(executable) is System.Windows.Media.Imaging.BitmapSource);
         }
     }
@@ -708,7 +995,7 @@ internal static class Program
             Assert(!panel.IsVisible && !panel.ClosingAnimation);
             var bottom=new Native.Point(monitor.Bounds.Right-1,monitor.Bounds.Bottom-1);
             panel.OpenPanel(monitor,bottom);Pump(350);
-            Assert(panel.Bounds.Contains(bottom) && panel.Bounds.Bottom==monitor.Bounds.Bottom);
+            Assert(panel.Bounds.Bottom==Native.PanelArea(monitor).Bottom && panel.Bounds.Right<=Native.PanelArea(monitor).Right);
             panel.ClosePanel();Pump(350);
         }
         finally { panel.Close(); }
@@ -743,6 +1030,20 @@ internal static class Program
         }
         finally { normal.Close(); full.Close(); }
     }
+
+    private delegate bool WindowEnumCallback(nint hwnd,nint data);
+    [DllImport("kernel32.dll",EntryPoint="GetCurrentThreadId")]
+    private static extern uint CurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint thread,WindowEnumCallback callback,nint data);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(nint hwnd,System.Text.StringBuilder name,int maximum);
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint hwnd,uint command);
+    [DllImport("user32.dll",EntryPoint="GetWindowLongW")]
+    private static extern int GetWindowLong(nint hwnd,int index);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(nint hwnd,uint message,nint wparam,nint lparam);
 
     private static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
     {

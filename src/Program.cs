@@ -72,17 +72,22 @@ internal sealed partial class Controller : IDisposable
     private nint foreground;
     private bool disposed;
     private bool launching;
+    private readonly Action<LauncherItem> launchItem;
+    private readonly TimeSpan launchTimeout;
 
     internal ShellItems Shell { get; }
     internal Settings State { get; private set; }
     internal bool Modal => dialogs > 0;
     internal (int Icon, int Gap)? LayoutPreview { get; private set; }
 
-    internal Controller(Application application, string baseDirectory, Func<InboxOptions,System.Collections.Generic.IEnumerable<string>>? roots=null)
+    internal Controller(Application application, string baseDirectory, Func<InboxOptions,System.Collections.Generic.IEnumerable<string>>? roots=null,
+        Action<LauncherItem>? launchItem=null, TimeSpan? launchTimeout=null)
     {
         this.application = application;
         inboxRoots=roots ?? (options=>options.Roots());
         Shell = new ShellItems(baseDirectory);
+        this.launchItem = launchItem ?? Shell.Launch;
+        this.launchTimeout = launchTimeout ?? TimeSpan.FromSeconds(15);
         string settingsPath = Path.Combine(baseDirectory, "ShakeNLaunch.settings.json");
         string oldSettingsPath = Path.Combine(baseDirectory, "MGL.settings.json");
         if (!File.Exists(settingsPath) && File.Exists(oldSettingsPath))
@@ -216,7 +221,7 @@ internal sealed partial class Controller : IDisposable
         if (panel.IsVisible)
         {
             SetInterval(24);
-            if (!panel.ClosingAnimation && leave.Update(panel.Bounds.Contains(point), panel.Held || launching, now, State.LeaveTime))
+            if (!panel.ClosingAnimation && leave.Update(panel.Bounds.Contains(point), panel.Held, now, State.LeaveTime))
                 panel.ClosePanel();
             return;
         }
@@ -229,17 +234,17 @@ internal sealed partial class Controller : IDisposable
             return;
         }
         var monitor = Native.At(point);
-        int depth = point.Y - monitor.Bounds.Top;
+        var (depth, bottom) = EdgePlacement.Sample(monitor.Bounds, point, State.ShakeEdge);
         double relativeX = (point.X - monitor.Bounds.Left) * 100.0 / monitor.Bounds.Width;
         bool eligible = (!State.PrimaryMonitorOnly || monitor.Primary) && depth >= 0 &&
             depth < State.EdgeDepth && !Native.MouseDown &&
             relativeX >= State.ExcludeLeft && relativeX < 100 - State.ExcludeRight;
         bool allowed = eligible && (!State.BlockFullscreen || !AtFullscreen(now));
-        if (gesture.Sample(point.X, depth, monitor.Handle, allowed, now, State))
+        if (gesture.Sample(point.X, depth, monitor.Handle, allowed, now, State, bottom))
         {
             // Recheck immediately before showing in case the foreground window just changed modes.
             if (!State.BlockFullscreen || !Native.ForegroundIsFullscreen())
-                ShowPanel(monitor);
+                ShowPanel(monitor, bottom);
         }
         SetInterval(gesture.Tracking ? 12 : 48);
     }
@@ -262,13 +267,13 @@ internal sealed partial class Controller : IDisposable
         ShowPanel(Native.At(point, State.PrimaryMonitorOnly));
     }
 
-    private void ShowPanel(Native.Monitor monitor)
+    private void ShowPanel(Native.Monitor monitor, bool? shakeBottom = null)
     {
         if (Modal)
             return;
         gesture.Reset();
         leave.Reset();
-        panel.OpenPanel(monitor);
+        panel.OpenPanel(monitor, shakeBottom: shakeBottom);
     }
 
     internal void ResetLeave() => leave.Reset();
@@ -317,6 +322,7 @@ internal sealed partial class Controller : IDisposable
         store.Write(next, keepPrevious: !recovered);
         recovered = false;
         State = next;
+        gesture.Reset();
         ConfigureFeatures();
         I18n.Set(State.Language);
         if (openMenu is not null) openMenu.Text = I18n.T("ランチャーを表示");
@@ -363,6 +369,29 @@ internal sealed partial class Controller : IDisposable
                 Import([select.FolderName], category, owner);
         });
 
+    internal void SelectStartApps(Guid category, Window owner) =>
+        DuringDialog(() =>
+        {
+            try
+            {
+                var items = StartMenuItems.Pick(owner, State.LightTheme);
+                if (items.Count > 0) Change(s => SettingsStore.AddItems(s, category, items), owner);
+            }
+            catch (Exception ex) when (IsHandled(ex)) { Ui.Error(owner, StartMenuItems.MenuLabel, ex); }
+        });
+
+    internal bool ImportStartApps(System.Windows.IDataObject data, Guid category, Window owner)
+    {
+        var items = StartMenuItems.ReadApps(data);
+        return items.Count > 0 && Change(s => SettingsStore.AddItems(s, category, items), owner);
+    }
+
+    internal void ReportUnsupportedStartDrop(Window owner) =>
+        DuringDialog(() => Ui.Error(owner, I18n.V("このアプリは直接ドロップできません。",
+            "This app could not be added by dropping it.", "无法通过拖放添加此应用。", "無法透過拖放新增此應用程式。"),
+            new InvalidDataException(I18n.V("＋から「スタートメニューから選ぶ…」を使ってください。",
+                "Use +, then Choose from Start menu…", "请点击 +，然后从开始菜单中选择…", "請按 +，再從開始功能表選擇…"))));
+
     internal static bool ShowFileDialog(CommonDialog dialog, Window owner) =>
         (owner.ShowActivated ? dialog.ShowDialog(owner) : dialog.ShowDialog()) == true;
 
@@ -390,6 +419,8 @@ internal sealed partial class Controller : IDisposable
             var dialog = Ui.Dialog(I18n.T("登録項目を編集"), State.LightTheme, 570);
             var name = dialog.Field(I18n.T("表示名称"), item.Name);
             var target = dialog.Field(I18n.T("起動先"), item.Path);
+            bool startApp = StartMenuItems.IsTarget(item.Path);
+            target.IsReadOnly = startApp;
             TextBox customIcon = null!;
             var iconButton = Ui.Button(I18n.T("参照…"), () =>
             {
@@ -404,6 +435,11 @@ internal sealed partial class Controller : IDisposable
             var index = dialog.Field(I18n.T("EXE・DLL のアイコン番号"), item.IconIndex.ToString());
             var arguments = dialog.Field(I18n.T("起動引数"), item.Arguments);
             var directory = dialog.Field(I18n.T("作業ディレクトリ（空欄で自動設定）"), item.WorkingDirectory);
+            if (startApp)
+            {
+                arguments.Text = directory.Text = "";
+                arguments.IsEnabled = directory.IsEnabled = false;
+            }
             var list = new ComboBox
             {
                 ItemsSource = State.Categories, SelectedItem = State.Categories.First(c => c.Id == category), Padding = new Thickness(5)
@@ -440,23 +476,21 @@ internal sealed partial class Controller : IDisposable
         return saved;
     }
 
+    // Remove launcher registrations only. Never delete target files.
     internal bool DeleteItem(Guid category, Guid itemId, Window owner)
+        => DeleteItems(category, new System.Collections.Generic.HashSet<Guid> { itemId }, owner);
+
+    internal bool DeleteItems(Guid category, System.Collections.Generic.HashSet<Guid> ids, Window owner)
     {
-        bool deleted = false;
-        DuringDialog(() =>
-        {
-            var name = State.Categories.First(c => c.Id == category).Items.First(i => i.Id == itemId).Name;
-            if (Confirm(owner, I18n.V("「" + name + "」の登録を削除しますか？", "Remove “" + name + "” from the launcher?", "要移除“" + name + "”的注册项吗？", "要移除「" + name + "」的捷徑嗎？")))
-                deleted = Change(s => s.Categories.First(c => c.Id == category).Items.RemoveAll(i => i.Id == itemId), owner);
-        });
-        return deleted;
+        if (ids.Count == 0 || !State.Categories.Any(c => c.Id == category && c.Items.Any(i => ids.Contains(i.Id))))
+            return false;
+        return Change(s => s.Categories.First(c => c.Id == category).Items.RemoveAll(i => ids.Contains(i.Id)), owner);
     }
 
     internal static bool Confirm(Window owner, string message) =>
-        (owner.ShowActivated
-            ? MessageBox.Show(owner, message, "Marller's Shake'n'Launch", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
-            : MessageBox.Show(message, "Marller's Shake'n'Launch", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No))
-        == MessageBoxResult.Yes;
+        (owner.IsVisible && owner.ShowActivated
+            ? MessageBox.Show(owner, message, "Marller's Shake'n'Launch", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes
+            : Native.FrontMessageBox(owner, message, 0x00000004 | 0x00000020 | 0x00000100) == 6);
 
     internal bool Backup(Window owner) => WithSettingsFile(owner, new SaveFileDialog
     {
@@ -498,10 +532,25 @@ internal sealed partial class Controller : IDisposable
         if (launching)
             return;
         launching = true;
+        // Never leave the panel pinned while an external shell/file manager handles the request.
+        Task? pending = null;
         try
         {
-            await Task.Run(() => Shell.Launch(item));
             panel.ClosePanel();
+            pending = Task.Run(() => launchItem(item));
+            await pending.WaitAsync(launchTimeout);
+        }
+        catch (TimeoutException)
+        {
+            // Do not cancel, restart, or duplicate an OS launch request whose result is unknown.
+            // Keep the launcher usable even when a third-party shell extension is hung.
+            if (pending is not null)
+                _ = pending.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+            tray?.ShowBalloonTip(4000, "Marller's Shake'n'Launch",
+                I18n.V("起動処理の応答がありません。再試行する前に起動先を確認してください。",
+                    "The launch request has not returned. Check the target before trying again.",
+                    "启动请求尚未返回。重试前请检查目标。", "啟動要求尚未返回。重試前請檢查目標。"),
+                Forms.ToolTipIcon.Warning);
         }
         catch (Exception ex) when (IsHandled(ex))
         {

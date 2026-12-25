@@ -35,6 +35,8 @@ internal sealed class Settings
     public bool PrimaryMonitorOnly { get; set; } = true;
     public bool BlockFullscreen { get; set; } = true;
     public int EdgeDepth { get; set; } = 30;
+    public ShakeEdges ShakeEdge { get; set; } = ShakeEdges.Top;
+    public PanelExpansion Expansion { get; set; } = PanelExpansion.Auto;
     public int Travel { get; set; } = 30;
     public int Reversals { get; set; } = 2;
     public int GestureTime { get; set; } = 1000;
@@ -94,6 +96,8 @@ internal sealed class Settings
         if (Palette is not ("ocean" or "sage" or "custom")) Palette = "";
         if (!PublicPalette.IsHex(CustomBackground)) CustomBackground = "#181E2A";
         if (!PublicPalette.IsHex(CustomAccent)) CustomAccent = "#8AB5FF";
+        if (!Enum.IsDefined(ShakeEdge)) ShakeEdge = ShakeEdges.Top;
+        if (!Enum.IsDefined(Expansion)) Expansion = PanelExpansion.Auto;
         EdgeDepth = Math.Clamp(EdgeDepth, 1, 128);
         Travel = Math.Clamp(Travel, 5, 250);
         Reversals = Math.Clamp(Reversals, 1, 6);

@@ -123,7 +123,7 @@ internal sealed partial class SettingsWindow : Window
             if (app.EditItem(this, Category().Id, Item().Id))
                 BuildTabs(0);
         });
-        Button remove = Ui.Button(I18n.T("削除…"), () =>
+        Button remove = Ui.Button(I18n.V("\u524a\u9664","Remove","\u79fb\u9664","\u79fb\u9664"), () =>
         {
             if (app.DeleteItem(Category().Id, Item().Id, this))
                 BuildTabs(0);
@@ -231,6 +231,10 @@ internal sealed partial class SettingsWindow : Window
         {
             app.SelectFolder(Category().Id, this);
             BuildTabs(0);
+        }), Ui.Button(StartMenuItems.MenuLabel, () =>
+        {
+            app.SelectStartApps(Category().Id, this);
+            BuildTabs(0);
         }), edit, remove));
         page.Children.Add(info);
         return page;
@@ -331,6 +335,14 @@ internal sealed partial class SettingsWindow : Window
         page.Children.Add(enabled);
         page.Children.Add(primary);
         page.Children.Add(fullscreen);
+        var edge = Choice(I18n.V("シェイク検知位置", "Shake detection edge", "摇动检测位置", "搖動偵測位置"), (int)app.State.ShakeEdge,
+            I18n.V("画面上端（標準）", "Top edge (default)", "屏幕顶部（默认）", "螢幕上緣（預設）"),
+            I18n.V("画面下端", "Bottom edge", "屏幕底部", "螢幕下緣"),
+            I18n.V("上端と下端", "Both edges", "顶部和底部", "上緣和下緣"));
+        var expansion = Choice(I18n.V("展開方向", "Expansion direction", "展开方向", "展開方向"), (int)app.State.Expansion,
+            I18n.V("自動（標準）", "Auto (default)", "自动（默认）", "自動（預設）"),
+            I18n.V("上方向", "Upwards", "向上", "向上"),
+            I18n.V("下方向", "Downwards", "向下", "向下"));
         page.Children.Add(Ui.Button(I18n.T("ジェスチャー設定を初期値に戻す"), () =>
         {
             if (app.Change(s =>
@@ -338,6 +350,7 @@ internal sealed partial class SettingsWindow : Window
                 var d = new Settings();
                 s.GesturesEnabled = d.GesturesEnabled; s.PrimaryMonitorOnly = d.PrimaryMonitorOnly;
                 s.BlockFullscreen = d.BlockFullscreen; s.EdgeDepth = d.EdgeDepth; s.Travel = d.Travel;
+                s.ShakeEdge = d.ShakeEdge; s.Expansion = d.Expansion;
                 s.Reversals = d.Reversals; s.GestureTime = d.GestureTime; s.OpenTime = d.OpenTime;
                 s.LeaveTime = d.LeaveTime; s.CloseTime = d.CloseTime;
                 s.ExcludeLeft = d.ExcludeLeft; s.ExcludeRight = d.ExcludeRight;
@@ -379,7 +392,7 @@ internal sealed partial class SettingsWindow : Window
         var range = new ExclusionRange(app.State.ExcludeLeft, app.State.ExcludeRight);
         page.Children.Add(range);
         var fields = new List<(TextBox Box, int Min, int Max, Action<Settings, int> Set)>();
-        Numeric(I18n.T("上端からの検知範囲（px）"), 1, 128, app.State.EdgeDepth, (s, v) => s.EdgeDepth = v);
+        Numeric(I18n.V("画面端からの検知範囲（px）", "Detection depth from edge (px)", "距屏幕边缘的检测范围（px）", "距螢幕邊緣的偵測範圍（px）"), 1, 128, app.State.EdgeDepth, (s, v) => s.EdgeDepth = v);
         Numeric(I18n.T("各方向への移動距離（px）"), 5, 250, app.State.Travel, (s, v) => s.Travel = v);
         Numeric(I18n.T("方向の反転回数"), 1, 6, app.State.Reversals, (s, v) => s.Reversals = v);
         Numeric(I18n.T("ジェスチャー受付時間（ms）"), 200, 3000, app.State.GestureTime, (s, v) => s.GestureTime = v);
@@ -409,6 +422,8 @@ internal sealed partial class SettingsWindow : Window
                 s.GesturesEnabled = enabled.IsChecked == true;
                 s.PrimaryMonitorOnly = primary.IsChecked == true;
                 s.BlockFullscreen = fullscreen.IsChecked == true;
+                s.ShakeEdge = (ShakeEdges)edge.SelectedIndex;
+                s.Expansion = (PanelExpansion)expansion.SelectedIndex;
                 s.ExcludeLeft = range.Left;
                 s.ExcludeRight = range.Right;
                 for (int i = 0; i < fields.Count; i++)
@@ -420,6 +435,19 @@ internal sealed partial class SettingsWindow : Window
             }
         })));
         return page;
+
+        ComboBox Choice(string label, int selected, params string[] options)
+        {
+            var combo = new ComboBox { ItemsSource = options, SelectedIndex = selected, MinWidth = 160 };
+            AutomationProperties.SetName(combo, label);
+            var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            DockPanel.SetDock(combo, Dock.Right);
+            row.Children.Add(combo);
+            var caption = Ui.Text(label); caption.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(caption);
+            page.Children.Add(row);
+            return combo;
+        }
 
         void Numeric(string label, int min, int max, int value, Action<Settings, int> set)
         {

@@ -2,11 +2,31 @@ using System;
 
 namespace MarllersShakeNLaunch;
 
+internal enum ShakeEdges { Top, Bottom, Both }
+internal enum PanelExpansion { Auto, Up, Down }
+
+internal static class EdgePlacement
+{
+    // Monitor bounds are physical coordinates; the last valid bottom pixel is Bottom - 1.
+    internal static (int Depth, bool Bottom) Sample(Native.Rect bounds, Native.Point point, ShakeEdges mode)
+    {
+        if (!bounds.Contains(point)) return (-1, false);
+        int top = point.Y - bounds.Top, bottom = bounds.Bottom - 1 - point.Y;
+        return mode == ShakeEdges.Bottom || (mode == ShakeEdges.Both && bottom < top)
+            ? (bottom, true) : (top, false);
+    }
+    internal static bool Upward(PanelExpansion direction, bool natural) => direction switch
+    {
+        PanelExpansion.Up => true, PanelExpansion.Down => false, _ => natural
+    };
+}
+
 internal sealed class Gesture
 {
     private bool tracking;
     private bool touching;
     private nint screen;
+    private bool bottomEdge;
     private long started;
     private int anchor;
     private int extreme;
@@ -16,13 +36,15 @@ internal sealed class Gesture
     public bool Tracking => tracking;
 
     // Input coordinates and all movement thresholds are physical pixels.
-    public bool Sample(int x, int depth, nint monitor, bool allowed, long now, Settings settings)
+    public bool Sample(int x, int depth, nint monitor, bool allowed, long now, Settings settings, bool bottom = false)
     {
-        bool newTouch = depth == 0 && (!touching || screen != monitor);
+        bool changedEdge = screen != monitor || bottomEdge != bottom;
+        bool newTouch = depth == 0 && (!touching || changedEdge);
         touching = depth == 0;
-        if (!allowed || depth < 0 || depth >= settings.EdgeDepth || screen != monitor)
+        if (!allowed || depth < 0 || depth >= settings.EdgeDepth || changedEdge)
             tracking = false;
         screen = monitor;
+        bottomEdge = bottom;
         if (!allowed || depth < 0 || depth >= settings.EdgeDepth)
             return false;
 
